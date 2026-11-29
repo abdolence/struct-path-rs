@@ -306,7 +306,7 @@ fn paths_impl(struct_path_stream: TokenStream) -> Result<TokenStream, String> {
 
     for (_, fields) in &found_structs {
         for field_tokens in fields {
-            let mut final_field_path = render_text(field_tokens).replace('~', ".");
+            let mut final_field_path = render_field_path(field_tokens).replace('~', ".");
             if !options.is_empty() {
                 final_field_path = apply_options(&options, final_field_path)?;
             }
@@ -343,6 +343,23 @@ fn fold_field_into_struct_name(
 /// so a caller replacing it with a delimiter still sees each collection step.
 fn render_text(tokens: &[TokenTree]) -> String {
     tokens.iter().map(|token| token.to_string()).collect()
+}
+
+/// Renders a field path's tokens like `render_text`, minus the `r#` of a raw
+/// identifier: the returned string is a JSON-path-style segment, which is
+/// what serde writes for `r#type`, not a Rust identifier.
+fn render_field_path(tokens: &[TokenTree]) -> String {
+    tokens
+        .iter()
+        .map(|token| match token {
+            TokenTree::Ident(id) => strip_raw_prefix(&id.to_string()).to_string(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
+fn strip_raw_prefix(identifier: &str) -> &str {
+    identifier.strip_prefix("r#").unwrap_or(identifier)
 }
 
 fn parse_multiple_fields(
@@ -563,7 +580,7 @@ fn parse_nested_star_at(tokens: &[TokenTree], paren_idx: usize) -> Result<TokenS
     // applied, or a segment joined by `~` is treated as one field name
     // instead of two and never gets the chosen delim or per-segment case
     // conversion -- the same rule `path!` applies to its own field path.
-    let raw_prefix = render_text(&field_tokens).replace('~', ".");
+    let raw_prefix = render_field_path(&field_tokens).replace('~', ".");
     let prefix_string = apply_options(&options_map, raw_prefix)?;
     let delim_string = options_map
         .get("delim")
@@ -1216,7 +1233,7 @@ fn joined_field_path(found_structs: &FoundStructs) -> String {
     found_structs
         .iter()
         .flat_map(|(_, fields)| fields.iter())
-        .map(|tokens| render_text(tokens))
+        .map(|tokens| render_field_path(tokens))
         .collect::<Vec<_>>()
         .join(".")
         .replace('~', ".")
@@ -1861,8 +1878,7 @@ fn parse_derived_fields(fields_stream: TokenStream) -> Result<Vec<DerivedField>,
                 ))
             }
         };
-        let name = name_ident.to_string();
-        let name = name.strip_prefix("r#").unwrap_or(&name).to_string();
+        let name = strip_raw_prefix(&name_ident.to_string()).to_string();
         fields.push(DerivedField { name, is_plain_pub });
     }
     Ok(fields)
