@@ -551,6 +551,31 @@ mod tests {
         pub mod_child: star_nested::StarNestedChild,
     }
 
+    #[derive(StructPath)]
+    pub struct RawIdentChild {
+        pub r#fn: String,
+    }
+
+    pub struct RawIdentParent {
+        pub r#type: String,
+        pub r#in: RawIdentChild,
+        pub r#match: Vec<RawIdentChild>,
+    }
+
+    #[test]
+    fn raw_identifier_fields_drop_their_prefix() {
+        assert_eq!(path!(RawIdentParent::r#type), "type");
+        assert_eq!(path!(RawIdentParent::r#in.r#fn), "in.fn");
+        assert_eq!(path!(RawIdentParent::r#match~r#fn; delim = "/"), "match/fn");
+        assert_eq!(path!(RawIdentParent::r#in.r#fn; case = "pascal"), "In.Fn");
+
+        assert_eq!(paths!(RawIdentParent::{ r#type, r#in }), ["type", "in"]);
+        assert_eq!(paths!(RawIdentParent::r#match~r#fn), ["match.fn"]);
+        assert_eq!(paths!(RawIdentParent::r#in.(RawIdentChild::*)), ["in.fn"]);
+
+        assert_eq!(path_segments!(RawIdentParent::r#in.r#fn), ["in", "fn"]);
+    }
+
     #[test]
     fn struct_paths_nested_all_fields() {
         let test_direct = paths!(StarParent::child.(StarChild::*));
