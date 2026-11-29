@@ -12,6 +12,7 @@
 //! - `path_segments!` to return the path as an array of its segments instead of one joined string;
 //! - `#[derive(StructPath)]` to return all of a struct's declared fields via `Type::*`, without listing them by hand;
 //! - `Type::*` nested under a field path, `Parent::child.(Child::*)`, to prefix every one of `Child`'s fields with `child`;
+//! - A raw identifier field, such as `r#type`, is returned as `type`, the name serde writes for it;
 //!
 //! Example:
 //!
@@ -339,15 +340,14 @@ fn fold_field_into_struct_name(
     is_single_ident
 }
 
-/// Renders parsed path tokens back to their text as written, `~` included,
-/// so a caller replacing it with a delimiter still sees each collection step.
+/// Renders a type path's tokens as written, for naming the type in an error
+/// message. Field paths go through `render_field_path`.
 fn render_text(tokens: &[TokenTree]) -> String {
     tokens.iter().map(|token| token.to_string()).collect()
 }
 
-/// Renders a field path's tokens like `render_text`, minus the `r#` of a raw
-/// identifier: the returned string is a JSON-path-style segment, which is
-/// what serde writes for `r#type`, not a Rust identifier.
+/// Renders a field path's tokens as written, `~` included, with each
+/// identifier passed through `strip_raw_prefix`.
 fn render_field_path(tokens: &[TokenTree]) -> String {
     tokens
         .iter()
@@ -358,6 +358,9 @@ fn render_field_path(tokens: &[TokenTree]) -> String {
         .collect()
 }
 
+/// Drops the `r#` of a raw identifier. Every returned field path is a
+/// JSON-path-style segment, and serde writes `r#type` as `type`, so a raw
+/// field is named without its prefix.
 fn strip_raw_prefix(identifier: &str) -> &str {
     identifier.strip_prefix("r#").unwrap_or(identifier)
 }
@@ -1410,11 +1413,10 @@ pub fn derive_struct_path(input: TokenStream) -> TokenStream {
     }
 }
 
-/// One field found in a derived struct's body: its declared name, with any
-/// `r#` prefix stripped since the generated string is a JSON-path-style
-/// segment rather than a Rust identifier, and whether it was declared with
-/// plain `pub` — `pub(crate)`, `pub(super)`, `pub(in ..)` and private
-/// fields are all "not plain pub".
+/// One field found in a derived struct's body: its declared name, through
+/// `strip_raw_prefix`, and whether it was declared with plain `pub` —
+/// `pub(crate)`, `pub(super)`, `pub(in ..)` and private fields are all "not
+/// plain pub".
 struct DerivedField {
     name: String,
     is_plain_pub: bool,
