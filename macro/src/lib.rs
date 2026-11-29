@@ -9,6 +9,7 @@
 //! - Multiple fields/arrays support
 //! - Optional camelCase and PascalCase conversion support;
 //! - Optional delimiter parameter;
+//! - `path_segments!` to return the path as an array of its segments instead of one joined string;
 //! - `#[derive(StructPath)]` to return all of a struct's declared fields via `Type::*`, without listing them by hand;
 //! - `Type::*` nested under a field path, `Parent::child.(Child::*)`, to prefix every one of `Child`'s fields with `child`;
 //!
@@ -49,6 +50,9 @@
 //!
 //!// returns ["value_str", "value_num"]
 //!let arr: [&str; 2] = paths!(TestStructParent::{ value_str, value_num });
+//!
+//!// returns ["value_child", "child_value_str"]
+//!let segments: [&str; 2] = path_segments!(TestStructParent::value_child.child_value_str);
 //!
 //! }
 //!
@@ -298,8 +302,6 @@ fn paths_impl(struct_path_stream: TokenStream) -> Result<TokenStream, String> {
     }
     found_structs.push((current_struct_name_tokens, current_struct_fields));
 
-    let all_check_functions = generate_checks_code_for(&found_structs);
-
     let mut all_final_fields: Vec<String> = Vec::with_capacity(16);
 
     for (_, fields) in &found_structs {
@@ -312,16 +314,11 @@ fn paths_impl(struct_path_stream: TokenStream) -> Result<TokenStream, String> {
         }
     }
 
-    let fields_str = format!("[{}]", all_final_fields.join(","));
-    let fields_tokens: TokenStream = fields_str
+    let value = format!("[{}]", all_final_fields.join(","));
+    let value_tokens: TokenStream = value
         .parse()
-        .map_err(|_| format!("Generated code failed to parse: {}", fields_str))?;
-    let mut block_contents = all_check_functions;
-    block_contents.extend(fields_tokens);
-    Ok(TokenStream::from(TokenTree::Group(Group::new(
-        Delimiter::Brace,
-        block_contents,
-    ))))
+        .map_err(|_| format!("Generated code failed to parse: {}", value))?;
+    Ok(checked_block(&found_structs, value_tokens))
 }
 
 /// Reclassifies a field-path segment that turned out to be a further
@@ -1027,14 +1024,50 @@ fn contains_star(stream: TokenStream) -> bool {
 }
 
 fn path_impl(struct_path_stream: TokenStream) -> Result<TokenStream, String> {
-    // `Type::*` (all declared fields) has an array result, so only `paths!`
-    // can return it; `path!` always returns a single string. The bare form
-    // sits at the top level, but the nested form's `*` is inside a
-    // parenthesized group, so this checks every depth, not just the top one.
-    if contains_star(struct_path_stream.clone()) {
+    let (found_structs, options) = parse_path_input(struct_path_stream, "path")?;
+    let final_field_path = apply_options(&options, joined_field_path(&found_structs))?;
+    let path_tokens = quoted_string_tokens(&final_field_path, Span::call_site())?;
+    Ok(checked_block(&found_structs, path_tokens))
+}
+
+#[proc_macro]
+pub fn path_segments(struct_path_stream: TokenStream) -> TokenStream {
+    match path_segments_impl(struct_path_stream) {
+        Ok(stream) => stream,
+        Err(message) => compile_error_for(message),
+    }
+}
+
+fn path_segments_impl(struct_path_stream: TokenStream) -> Result<TokenStream, String> {
+    let (found_structs, options) = parse_path_input(struct_path_stream, "path_segments")?;
+    if options.contains_key("delim") {
         return Err(
-            "`*` for all declared fields is only supported by paths!, not path!".to_string(),
+            "`delim` is not supported by path_segments!: the segments are returned unjoined"
+                .to_string(),
         );
+    }
+    let segments = case_converted_segments(&options, joined_field_path(&found_structs))?;
+    Ok(checked_block(
+        &found_structs,
+        array_literal_tokens(&segments),
+    ))
+}
+
+/// Parses the input shared by `path!` and `path_segments!`: one or more
+/// `Type::field.path` groups followed by `;` options. `macro_name` only
+/// names the caller in the error for `*`, which both reject because it names
+/// several paths and each of them returns one.
+fn parse_path_input(
+    struct_path_stream: TokenStream,
+    macro_name: &str,
+) -> Result<(FoundStructs, HashMap<String, String>), String> {
+    // The bare `Type::*` form sits at the top level, but the nested form's
+    // `*` is inside a parenthesized group, so this checks every depth.
+    if contains_star(struct_path_stream.clone()) {
+        return Err(format!(
+            "`*` for all declared fields is only supported by paths!, not {}!",
+            macro_name
+        ));
     }
 
     let mut current_struct_name_tokens: Vec<TokenTree> = Vec::new();
@@ -1171,29 +1204,33 @@ fn path_impl(struct_path_stream: TokenStream) -> Result<TokenStream, String> {
         return Err("Unexpected empty path definition!".to_string());
     }
 
-    let all_check_functions = generate_checks_code_for(&found_structs);
-    // `~` marks a collection step and must become the path separator before
-    // options are applied, or a segment joined by `~` is treated as one
-    // field name instead of two and never gets the chosen delim or
-    // per-segment case conversion.
-    let full_field_path = found_structs
+    Ok((found_structs, options))
+}
+
+/// The field paths of every group joined with `.`, ready for
+/// `apply_options` or `case_converted_segments`. `~` marks a collection
+/// step and must become the separator before options are applied, or a
+/// segment joined by `~` is treated as one field name instead of two and
+/// never gets the chosen delim or per-segment case conversion.
+fn joined_field_path(found_structs: &FoundStructs) -> String {
+    found_structs
         .iter()
         .flat_map(|(_, fields)| fields.iter())
         .map(|tokens| render_text(tokens))
         .collect::<Vec<_>>()
         .join(".")
-        .replace('~', ".");
-    let final_field_path = apply_options(&options, full_field_path)?;
-    let fields_str = format!("\"{}\"", final_field_path);
-    let fields_tokens: TokenStream = fields_str
-        .parse()
-        .map_err(|_| format!("Generated code failed to parse: {}", fields_str))?;
-    let mut block_contents = all_check_functions;
-    block_contents.extend(fields_tokens);
-    Ok(TokenStream::from(TokenTree::Group(Group::new(
+        .replace('~', ".")
+}
+
+/// Wraps `value` (the macro's result expression) in a block that first
+/// emits the field-existence checks for `found_structs`.
+fn checked_block(found_structs: &FoundStructs, value: TokenStream) -> TokenStream {
+    let mut block_contents = generate_checks_code_for(found_structs);
+    block_contents.extend(value);
+    TokenStream::from(TokenTree::Group(Group::new(
         Delimiter::Brace,
         block_contents,
-    ))))
+    )))
 }
 
 /// Builds the `const _: fn(&Type) = |t: &Type| { let _ = &t.field; };`
@@ -1322,15 +1359,24 @@ fn apply_options(options: &HashMap<String, String>, field_path: String) -> Resul
         .as_ref()
         .map(|s| s.as_str())
         .unwrap_or(".");
+    Ok(case_converted_segments(options, field_path)?.join(delim))
+}
+
+/// Splits `field_path` on `.` and applies the `case` option to each segment;
+/// `delim` is not consulted, so `apply_options` and `path_segments!` agree
+/// on the segments and differ only in whether they join them.
+fn case_converted_segments(
+    options: &HashMap<String, String>,
+    field_path: String,
+) -> Result<Vec<String>, String> {
     let case = options.get("case");
-    let segments = field_path
+    field_path
         .split('.')
         .map(|field_name| match case {
             Some(case_value) => convert_case_by_name(field_name, case_value),
             None => Ok(field_name.to_string()),
         })
-        .collect::<Result<Vec<String>, String>>()?;
-    Ok(segments.join(delim))
+        .collect()
 }
 
 /// `#[derive(StructPath)]` records a struct's declared field names as

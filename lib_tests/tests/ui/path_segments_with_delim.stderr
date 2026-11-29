@@ -1,0 +1,7 @@
+error: `delim` is not supported by path_segments!: the segments are returned unjoined
+ --> tests/ui/path_segments_with_delim.rs:8:13
+  |
+8 |     let _ = path_segments!(TestStruct::value_str; delim = "/");
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `path_segments` (in Nightly builds, run with -Z macro-backtrace for more info)

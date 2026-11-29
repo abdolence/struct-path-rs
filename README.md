@@ -13,6 +13,7 @@ Features:
 - Multiple fields/arrays support
 - Optional camelCase and PascalCase conversion support;
 - Optional delimiter parameter;
+- `path_segments!` to return the path as an array of its segments instead of one joined string;
 - Support for `Iter`-based (Option, Vec, etc) paths using `~` delimiter;
 - `#[derive(StructPath)]` to return all of a struct's declared fields via `Type::*`, without listing them by hand;
 - `Type::*` nested under a field path, `Parent::child.(Child::*)`, to prefix every one of `Child`'s fields with `child`;
@@ -60,6 +61,8 @@ let s5: &str = path!(TestStructParent::value_child.child_value_str; delim="/", c
 // returns ["value_str", "value_num"]
 let arr: [&str; 2] = paths!(TestStructParent::{ value_str, value_num });
 
+// returns ["value_child", "child_value_str"], the same path as `s2` split into segments
+let segments: [&str; 2] = path_segments!(TestStructParent::value_child.child_value_str);
 
 ```
 
@@ -117,7 +120,7 @@ Workaround: declare the struct `pub(crate)`, or add the `#[allow]` at module lev
 
 ## Options
 
-- `delim = "<str>"`: sets the path separator, defaults to `.`;
+- `delim = "<str>"`: sets the path separator, defaults to `.`, and is a compile error in `path_segments!`, which has nothing to join;
 - `case = "camel"` or `case = "pascal"`: converts each segment to camelCase or PascalCase;
 - `~`: walks into a type with an `iter()` method, such as `Option` or `Vec`, instead of `.`;
 - `visibility = "all"`: with `Type::*`, returns every declared field instead of only the ones declared plain `pub`;
