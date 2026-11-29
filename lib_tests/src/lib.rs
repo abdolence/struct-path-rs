@@ -159,6 +159,28 @@ mod tests {
     }
 
     #[test]
+    fn struct_path_segments() {
+        let test_simple = path_segments!(TestStructParent::value_str);
+        assert_eq!(test_simple, ["value_str"]);
+
+        let test_with_child = path_segments!(TestStructParent::value_child.child_value_str);
+        assert_eq!(test_with_child, ["value_child", "child_value_str"]);
+
+        let test_opt_child = path_segments!(TestStructParent::opt_value_child~child_value_str);
+        assert_eq!(test_opt_child, ["opt_value_child", "child_value_str"]);
+
+        let test_mixed_path = path_segments!(
+            TestStructParent::value_child,
+            TestStructChild::child_value_str
+        );
+        assert_eq!(test_mixed_path, ["value_child", "child_value_str"]);
+
+        let test_case =
+            path_segments!(TestStructParent::value_child.child_value_str; case = "camel");
+        assert_eq!(test_case, ["valueChild", "childValueStr"]);
+    }
+
+    #[test]
     fn struct_paths() {
         let test_multiple = paths!(TestStructParent:: { value_str, value_num } );
         assert_eq!(test_multiple, ["value_str", "value_num"]);
